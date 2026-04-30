@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dot Connect</title>
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #eaeaea; }
+    #wrap { position: fixed; top: 0; left: 0; width: 100%; height: 100%; }
+    canvas { position: absolute; top: 0; left: 0; display: block; }
+    #dot-layer { pointer-events: none; }
+  </style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="bg-layer"></canvas>
+  <canvas id="line-layer"></canvas>
+  <canvas id="dot-layer"></canvas>
+</div>
+<script>
+  const bgC   = document.getElementById('bg-layer');
+  const bgX   = bgC.getContext('2d');
+  const lineC = document.getElementById('line-layer');
+  const lineX = lineC.getContext('2d');
+  const dotC  = document.getElementById('dot-layer');
+  const dotX  = dotC.getContext('2d');
+
+  const SPACING = 70;
+  const DOT_R   = 5;
+  const SUBGRID = 14;
+  const BG      = '#eaeaea';
+  const GRID_C  = '#d0d0d0';
+  const DOT_C   = '#4a4a4a';
+  const LINE_C  = '#a0a0a0';
+  const LINE_W  = 1.5;
+
+  let offX = 0, offY = 0;
+  let curGrid = null;   // { gx, gy } integer grid coords
+  const segs = [];      // { x1, y1, x2, y2 } pixel segments
+
+  /* ─── setup ─── */
+
+  function resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    [bgC, lineC, dotC].forEach(c => { c.width = w; c.height = h; });
+    offX = (w % SPACING) / 2;
+    offY = (h % SPACING) / 2;
+    drawBg();
+    replayLines();
+    drawDots();
+  }
+
+  /* ─── background grid ─── */
+
+  function drawBg() {
+    const w = bgC.width, h = bgC.height;
+    bgX.fillStyle = BG;
+    bgX.fillRect(0, 0, w, h);
+    bgX.strokeStyle = GRID_C;
+    bgX.lineWidth = 0.5;
+    for (let x = 0.5; x < w; x += SUBGRID) {
+      bgX.beginPath(); bgX.moveTo(x, 0); bgX.lineTo(x, h); bgX.stroke();
+    }
+    for (let y = 0.5; y < h; y += SUBGRID) {
+      bgX.beginPath(); bgX.moveTo(0, y); bgX.lineTo(w, y); bgX.stroke();
+    }
+  }
+
+  /* ─── dots (always on top of lines) ─── */
+
+  function drawDots() {
+    const w = dotC.width, h = dotC.height;
+    dotX.clearRect(0, 0, w, h);
+    dotX.fillStyle = DOT_C;
+    for (let x = offX; x <= w; x += SPACING) {
+      for (let y = offY; y <= h; y += SPACING) {
+        dotX.beginPath();
+        dotX.arc(x, y, DOT_R, 0, Math.PI * 2);
+        dotX.fill();
+      }
+    }
+  }
+
+  /* ─── lines ─── */
+
+  function replayLines() {
+    lineX.clearRect(0, 0, lineC.width, lineC.height);
+    if (!segs.length) return;
+    lineX.strokeStyle = LINE_C;
+    lineX.lineWidth = LINE_W;
+    lineX.lineCap = 'round';
+    lineX.beginPath();
+    for (const s of segs) {
+      lineX.moveTo(s.x1, s.y1);
+      lineX.lineTo(s.x2, s.y2);
+    }
+    lineX.stroke();
+  }
+
+  function drawSeg(x1, y1, x2, y2) {
+    lineX.strokeStyle = LINE_C;
+    lineX.lineWidth = LINE_W;
+    lineX.lineCap = 'round';
+    lineX.beginPath();
+    lineX.moveTo(x1, y1);
+    lineX.lineTo(x2, y2);
+    lineX.stroke();
+  }
+
+  // How close the cursor tip must get to a dot center (px) to register it.
+  // Smaller = more precise (must nearly touch the dot).
+  const SNAP_RADIUS = 8;
+
+  /* ─── grid math ─── */
+
+  function snap(px, py) {
+    // Find the nearest dot in the grid
+    const gx = Math.round((px - offX) / SPACING);
+    const gy = Math.round((py - offY) / SPACING);
+    const cx = offX + gx * SPACING;
+    const cy = offY + gy * SPACING;
+
+    // Only register the dot if the cursor tip is physically close to it
+    if (Math.hypot(px - cx, py - cy) <= SNAP_RADIUS) {
+      return { gx, gy };
+    }
+
+    return null; // cursor is between dots — don't move
+  }
+
+  function toPixel(gx, gy) {
+    return { x: offX + gx * SPACING, y: offY + gy * SPACING };
+  }
+
+  /* ─── mouse ─── */
+
+  document.addEventListener('mousemove', e => {
+    const s = snap(e.clientX, e.clientY);
+
+    if (!s) return; // cursor tip isn't over a dot yet
+
+    if (!curGrid) {
+      curGrid = s;
+      return;
+    }
+
+    if (s.gx === curGrid.gx && s.gy === curGrid.gy) return;
+
+    // Walk from curGrid to s one 45° step at a time
+    let g = { ...curGrid };
+    while (g.gx !== s.gx || g.gy !== s.gy) {
+      const ngx = g.gx + (s.gx !== g.gx ? Math.sign(s.gx - g.gx) : 0);
+      const ngy = g.gy + (s.gy !== g.gy ? Math.sign(s.gy - g.gy) : 0);
+      const p1 = toPixel(g.gx, g.gy);
+      const p2 = toPixel(ngx, ngy);
+      segs.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
+      drawSeg(p1.x, p1.y, p2.x, p2.y);
+      g = { gx: ngx, gy: ngy };
+    }
+    curGrid = g;
+  });
+
+  window.addEventListener('resize', resize);
+  resize();
+</script>
+</body>
+</html>
