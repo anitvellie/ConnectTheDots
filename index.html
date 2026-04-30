@@ -26,13 +26,13 @@
   const dotC  = document.getElementById('dot-layer');
   const dotX  = dotC.getContext('2d');
 
-  const SPACING = 70;
-  const DOT_R   = 5;
+  const SPACING = 35;
+  const DOT_R   = 1;
   const SUBGRID = 14;
-  const BG      = '#eaeaea';
+  const BG      = '#F7F5F2';
   const GRID_C  = '#d0d0d0';
-  const DOT_C   = '#4a4a4a';
-  const LINE_C  = '#a0a0a0';
+  const DOT_C   = '#D7D5D3';
+  const LINE_C  = '#F0EDEA';
   const LINE_W  = 1.5;
 
   let offX = 0, offY = 0;
@@ -54,17 +54,8 @@
   /* ─── background grid ─── */
 
   function drawBg() {
-    const w = bgC.width, h = bgC.height;
     bgX.fillStyle = BG;
-    bgX.fillRect(0, 0, w, h);
-    bgX.strokeStyle = GRID_C;
-    bgX.lineWidth = 0.5;
-    for (let x = 0.5; x < w; x += SUBGRID) {
-      bgX.beginPath(); bgX.moveTo(x, 0); bgX.lineTo(x, h); bgX.stroke();
-    }
-    for (let y = 0.5; y < h; y += SUBGRID) {
-      bgX.beginPath(); bgX.moveTo(0, y); bgX.lineTo(w, y); bgX.stroke();
-    }
+    bgX.fillRect(0, 0, bgC.width, bgC.height);
   }
 
   /* ─── dots (always on top of lines) ─── */
@@ -133,32 +124,67 @@
     return { x: offX + gx * SPACING, y: offY + gy * SPACING };
   }
 
-  /* ─── mouse ─── */
-
-  document.addEventListener('mousemove', e => {
-    const s = snap(e.clientX, e.clientY);
-
-    if (!s) return; // cursor tip isn't over a dot yet
-
-    if (!curGrid) {
-      curGrid = s;
-      return;
-    }
-
-    if (s.gx === curGrid.gx && s.gy === curGrid.gy) return;
-
-    // Walk from curGrid to s one 45° step at a time
-    let g = { ...curGrid };
-    while (g.gx !== s.gx || g.gy !== s.gy) {
-      const ngx = g.gx + (s.gx !== g.gx ? Math.sign(s.gx - g.gx) : 0);
-      const ngy = g.gy + (s.gy !== g.gy ? Math.sign(s.gy - g.gy) : 0);
+  // Draw all segments from one grid coord to another, one 45° step at a time.
+  function walkAndDraw(from, to) {
+    let g = { ...from };
+    while (g.gx !== to.gx || g.gy !== to.gy) {
+      const ngx = g.gx + (to.gx !== g.gx ? Math.sign(to.gx - g.gx) : 0);
+      const ngy = g.gy + (to.gy !== g.gy ? Math.sign(to.gy - g.gy) : 0);
       const p1 = toPixel(g.gx, g.gy);
       const p2 = toPixel(ngx, ngy);
       segs.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
       drawSeg(p1.x, p1.y, p2.x, p2.y);
       g = { gx: ngx, gy: ngy };
     }
-    curGrid = g;
+  }
+
+  function cheby(a, b) {
+    return Math.max(Math.abs(a.gx - b.gx), Math.abs(a.gy - b.gy));
+  }
+
+  // The Voronoi-nearest dot from the previous frame, used to detect territory crossings.
+  let voronoiPrev = null;
+
+  /* ─── mouse ─── */
+
+  document.addEventListener('mousemove', e => {
+    const px = e.clientX, py = e.clientY;
+
+    // Nearest dot by pure distance (no threshold) — the Voronoi cell the cursor is in.
+    const gx   = Math.round((px - offX) / SPACING);
+    const gy   = Math.round((py - offY) / SPACING);
+    const vCur = { gx, gy };
+
+    // Whether the cursor tip is physically on this dot.
+    const cx    = offX + gx * SPACING;
+    const cy    = offY + gy * SPACING;
+    const onDot = Math.hypot(px - cx, py - cy) <= SNAP_RADIUS;
+
+    // First touch initialises the anchor.
+    if (!curGrid) {
+      if (onDot) { curGrid = { ...vCur }; voronoiPrev = { ...vCur }; }
+      return;
+    }
+
+    // ── Progressive commit ──────────────────────────────────────────────────
+    // When the nearest dot changes AND the cursor moved further from the anchor
+    // (not a reversal), the dot we just left is now committed — draw to it.
+    if (voronoiPrev && (vCur.gx !== voronoiPrev.gx || vCur.gy !== voronoiPrev.gy)) {
+      const dPrev = cheby(voronoiPrev, curGrid);
+      const dCur  = cheby(vCur, curGrid);
+      if (dCur > dPrev && (voronoiPrev.gx !== curGrid.gx || voronoiPrev.gy !== curGrid.gy)) {
+        walkAndDraw(curGrid, voronoiPrev);
+        curGrid = { ...voronoiPrev };
+      }
+    }
+    voronoiPrev = { ...vCur };
+
+    // ── Final snap ──────────────────────────────────────────────────────────
+    // Cursor tip physically touched a new dot — complete the last segment.
+    if (onDot && (vCur.gx !== curGrid.gx || vCur.gy !== curGrid.gy)) {
+      walkAndDraw(curGrid, vCur);
+      curGrid = { ...vCur };
+    }
   });
 
   window.addEventListener('resize', resize);
